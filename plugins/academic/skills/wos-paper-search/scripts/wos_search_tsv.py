@@ -29,6 +29,7 @@ MAX_JSON = 100
 MAX_NORMAL = 1000
 MAX_LARGE = 100000
 BOOTSTRAP_ATTEMPTS = 3
+MARKUP_RE = re.compile(r"<[^>]+>")
 
 EDITION_ALIASES = {
     "SCI": "SCI-EXPANDED",
@@ -635,6 +636,9 @@ def main() -> int:
                 session, sid, origin, qid, target, sort=args.sort, page_size=page_size
             )
             validate_json_records(records, target)
+            for record in records:
+                record["title"] = MARKUP_RE.sub("", record["title"]).strip()
+                record["source"] = MARKUP_RE.sub("", record["source"]).strip()
             emit(
                 {
                     "ok": True,

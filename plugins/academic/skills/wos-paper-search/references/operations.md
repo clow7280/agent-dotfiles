@@ -34,7 +34,7 @@ uv run "$SKILL_DIR/scripts/wos_search_tsv.py" \
   --query '<精确或窄检索式>' --format json --max 20
 ```
 
-JSON 在线 smoke 已验证两条固定 DOI 可以一次返回 2/2 条。当前字段包括标题、作者、来源、年份、文献类型、WOSCC 被引次数、摘要、DOI 和 UT。
+JSON 在线 smoke 已验证两条固定 DOI 可以一次返回 2/2 条。当前字段包括标题、作者、来源、年份、文献类型、WOSCC 被引次数、摘要、DOI 和 UT；题名与来源已去除 HTML 标签。
 
 限制：JSON 当前不含作者关键词、Keywords Plus、卷期页、Z9、CR 和 `WE`。因此禁止与 `--editions` 联用；最多取 100 条，只用于快速档。
 
