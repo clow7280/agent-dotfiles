@@ -571,6 +571,22 @@ def validate_json_records(records: list[dict[str, Any]], target: int) -> None:
         seen_ut.add(ut)
 
 
+def normalized_json_record(record: dict[str, Any]) -> dict[str, Any]:
+    """把已校验的后端 JSON 记录转为与 TSV 规范化 JSONL 同名的字段，并去除题名与来源中的 HTML 标签。"""
+    return {
+        "rank": record["pos"],
+        "ut": record["ut"],
+        "doi": record["doi"],
+        "title": MARKUP_RE.sub("", record["title"]).strip(),
+        "authors": record["authors"],
+        "source": MARKUP_RE.sub("", record["source"]).strip(),
+        "year": record["pubyear"],
+        "doc_type": record["doctypes"],
+        "abstract": record["abstract"] or None,
+        "times_cited_woscc": record["times_cited"],
+    }
+
+
 def main() -> int:
     args = parse_args()
     session = None
@@ -636,9 +652,7 @@ def main() -> int:
                 session, sid, origin, qid, target, sort=args.sort, page_size=page_size
             )
             validate_json_records(records, target)
-            for record in records:
-                record["title"] = MARKUP_RE.sub("", record["title"]).strip()
-                record["source"] = MARKUP_RE.sub("", record["source"]).strip()
+            records = [normalized_json_record(record) for record in records]
             emit(
                 {
                     "ok": True,

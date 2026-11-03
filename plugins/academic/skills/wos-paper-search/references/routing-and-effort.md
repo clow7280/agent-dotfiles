@@ -15,7 +15,7 @@
 
 先区分用户所说的“被引”：
 
-- `TC` / JSON `times_cited`：WOSCC 被引次数。
+- `TC` / `times_cited_woscc`：WOSCC 被引次数。
 - `Z9`：所有 Web of Science 数据库中的被引次数，只能从 TSV 获取。
 - `CR`：该记录引用的参考文献，不是“引用该记录的论文列表”。需要时使用 `fullRecordPlus`。
 - 当前技能不承诺完整的施引文献列表。用户明确要“哪些论文引用了它”时，说明当前适配器只可靠支持被引次数和 CR，不要把 CR 当成施引文献。
