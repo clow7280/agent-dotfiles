@@ -15,7 +15,8 @@ uv run "$SKILL_DIR/scripts/wos_search_tsv.py" --check-access
 ```
 
 - `access: true`：继续；每会话一次即可。
-- `access: false`：停止并让用户接入有授权的网络。不要反复探查。
+- `access: false`（`code` 为 `not_authorized`）：已落到登录页，停止并让用户接入有授权的网络。不要反复探查。
+- `access: null`：会话自举遇到临时故障，脚本已自动重试 2 次仍失败，不代表无授权；按“网络和重试”处理。
 
 ## 只获取 WOSCC 命中数
 
@@ -73,6 +74,7 @@ uv run "$SKILL_DIR/scripts/wos_search_tsv.py" \
 ## 网络和重试
 
 - 禁止并发调用 WoS 接口。
+- 会话自举偶发遇到登录服务返回畸形跳转或连接中断，脚本会自动重试 2 次；仍失败时返回 `bootstrap_unavailable`。
 - SID 过期导致 401/403 时，整次命令重新自举并重建查询；不要输出 SID。
 - TLS 或暂时性连接失败最多重试整个命令一次；连续失败则停止。
 - 非法检索式、授权缺失、字段结构变化属于不可盲重试错误。
@@ -121,7 +123,8 @@ uv run "$SKILL_DIR/scripts/merge_filter_jsonl.py" \
 
 | 现象 | 处理 |
 |---|---|
-| `access: false` 或登录页错误 | 接入有授权的机构网络后重试 |
+| `access: false` 或 `not_authorized` | 接入有授权的机构网络后重试 |
+| `access: null` 或 `bootstrap_unavailable` | 临时故障，稍后整次命令最多再试一次 |
 | 缺少 `requests` | 使用 `uv run` 运行脚本；不要绕过 PEP 723 |
 | 无法加载 `scripts/wos_backend.py` | 技能文件不完整或被改动；恢复该文件后重试 |
 | 未返回 `searchInfo` | 检查字段标签、括号、引号和布尔逻辑 |

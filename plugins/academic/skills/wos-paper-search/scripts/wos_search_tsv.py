@@ -28,6 +28,7 @@ MAX_DEFAULT = 200
 MAX_JSON = 100
 MAX_NORMAL = 1000
 MAX_LARGE = 100000
+BOOTSTRAP_ATTEMPTS = 3
 
 EDITION_ALIASES = {
     "SCI": "SCI-EXPANDED",
@@ -247,6 +248,30 @@ def load_backend():
             % sanitize_error(exc),
         ) from exc
     return EXPORT_BATCH, bootstrap, fetch_records_json, run_query
+
+
+def bootstrap_session(bootstrap) -> tuple[Any, str, str]:
+    """自举 WOSCC 会话：临时故障整体重试，落到登录页视为无授权。"""
+    import requests
+
+    last: Exception | None = None
+    for attempt in range(1, BOOTSTRAP_ATTEMPTS + 1):
+        try:
+            return bootstrap()
+        except (requests.exceptions.RequestException, UnicodeError) as exc:
+            # 登录服务偶发返回 host 拼入 undefined/null 的畸形跳转，重新自举即可恢复
+            last = exc
+            if attempt < BOOTSTRAP_ATTEMPTS:
+                print("  会话自举临时失败，重试 %d/%d …" % (attempt, BOOTSTRAP_ATTEMPTS - 1), file=sys.stderr)
+                time.sleep(1)
+        except RuntimeError as exc:
+            # 后端只在未拿到 SID、落到登录页时抛出 RuntimeError
+            raise SkillError("bootstrap", "not_authorized", sanitize_error(exc)) from exc
+    raise SkillError(
+        "bootstrap",
+        "bootstrap_unavailable",
+        "会话自举连续 %d 次临时失败: %s" % (BOOTSTRAP_ATTEMPTS, sanitize_error(last)),
+    )
 
 
 def edition_codes(value: str) -> set[str]:
@@ -565,7 +590,7 @@ def main() -> int:
         export_batch, bootstrap, fetch_records_json, run_query = load_backend()
         stage = "bootstrap"
         print("· 自举 WOSCC 会话 …", file=sys.stderr)
-        session, sid, origin = bootstrap()
+        session, sid, origin = bootstrap_session(bootstrap)
         print("  origin=%s" % origin, file=sys.stderr)
 
         if args.check_access:
@@ -736,7 +761,8 @@ def main() -> int:
             "error": sanitize_error(exc),
         }
         if args.check_access:
-            payload["access"] = False
+            # 只有落到登录页才确认无授权；临时故障为 null，表示未能判断
+            payload["access"] = False if exc.code == "not_authorized" else None
         emit(payload)
         return 1
     except Exception as exc:
@@ -747,7 +773,7 @@ def main() -> int:
             "error": sanitize_error(exc),
         }
         if args.check_access:
-            payload["access"] = False
+            payload["access"] = None
         emit(payload)
         return 1
     finally:
