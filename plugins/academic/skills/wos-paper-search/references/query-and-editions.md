@@ -45,7 +45,7 @@
 | `AK` | 作者关键词 | `AK=(graphene)` |
 | `DO` | DOI | `DO=(10.1000/example)` |
 | `UT` | WoS 入藏号 | `UT=(WOS:000000000000001)` |
-| `PY` | 出版年份 | `PY=(2022-2026)` |
+| `PY` | 出版年份，同时匹配 Early Access 年份 | `PY=(2022-2026)` |
 | `WC` | WoS 学科分类 | `WC=(Materials Science*)` |
 | `DT` | 文献类型 | `DT=(Article OR Review)` |
 

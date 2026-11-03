@@ -47,6 +47,7 @@ REQUIRED_FIELDS = {
     "authors",
     "source",
     "year",
+    "early_access_year",
     "doc_type",
     "author_keywords",
     "keywords_plus",
@@ -182,7 +183,7 @@ def validate_record(record: Any, source: Path, line_number: int) -> dict[str, An
         value = record[field]
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             raise MergeError("read", "invalid_list", "%s %s 必须是字符串数组" % (where, field))
-    for field in ("year", "times_cited_woscc", "times_cited_all"):
+    for field in ("year", "early_access_year", "times_cited_woscc", "times_cited_all"):
         value = record[field]
         if value is not None and type(value) is not int:
             raise MergeError("read", "invalid_integer", "%s %s 必须是整数或 null" % (where, field))
@@ -256,11 +257,20 @@ def searchable_text(record: dict[str, Any], fields: list[str]) -> str:
     return "\n".join(parts).casefold()
 
 
+def year_in_range(record: dict[str, Any], args: argparse.Namespace) -> bool:
+    """与 WoS 的 PY 检索口径一致：PY 或 Early Access 年份任一落在范围内即保留。"""
+    for year in (record.get("year"), record.get("early_access_year")):
+        if year is None:
+            continue
+        if (args.year_min is None or year >= args.year_min) and (
+            args.year_max is None or year <= args.year_max
+        ):
+            return True
+    return False
+
+
 def filter_reason(record: dict[str, Any], args: argparse.Namespace) -> str | None:
-    year = record.get("year")
-    if args.year_min is not None and (year is None or year < args.year_min):
-        return "year"
-    if args.year_max is not None and (year is None or year > args.year_max):
+    if (args.year_min is not None or args.year_max is not None) and not year_in_range(record, args):
         return "year"
     if args.doc_types:
         wanted = {value.casefold() for value in args.doc_types}
@@ -353,6 +363,7 @@ def main() -> int:
             "filters": {
                 "yearMin": args.year_min,
                 "yearMax": args.year_max,
+                "yearBasis": "year_or_early_access_year",
                 "docTypesAny": args.doc_types,
                 "editionsAny": args.editions,
                 "requiredTermsAll": args.required_term,

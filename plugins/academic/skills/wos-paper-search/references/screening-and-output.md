@@ -5,7 +5,7 @@
 优先使用脚本生成的规范化 JSONL。每条记录至少包含：
 
 ```text
-rank, ut, doi, title, authors, source, year, doc_type,
+rank, ut, doi, title, authors, source, year, early_access_year, doc_type,
 author_keywords, keywords_plus, abstract,
 times_cited_woscc, times_cited_all, cited_references, wos_index
 ```

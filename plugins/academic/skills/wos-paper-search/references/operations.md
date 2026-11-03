@@ -96,6 +96,7 @@ uv run "$SKILL_DIR/scripts/merge_filter_jsonl.py" \
 
 - 输入顺序决定首次出现的输出顺序；按 UT、其次规范化 DOI 去重，不做题名模糊合并。
 - 年份、文献类型和 index 使用结构化字段精确过滤；必含词要求全部出现，排除词任一出现即排除，只做 Unicode 大小写折叠后的字面匹配。
+- 年份与 WoS 的 `PY` 检索口径一致，`year` 或 `early_access_year` 任一落在范围内即保留；因此先在线、后编入次年卷期的论文，呈现年份可能晚于检索范围。
 - 输出 `merged_records.jsonl` 和 `merge_report.json`；报告输入数、去重数、各硬过滤原因和保留数。输出目录同样只在全部校验通过后原子发布。
 - JSONL schema、稳定身份或身份映射冲突时失败关闭，不进入语义筛选。
 
@@ -109,6 +110,7 @@ uv run "$SKILL_DIR/scripts/merge_filter_jsonl.py" \
 | `authors` | `AU` |
 | `source` | `SO` |
 | `year` | `PY` |
+| `early_access_year` | `EA` 中的年份 |
 | `doc_type` | `DT` |
 | `author_keywords` | `DE` |
 | `keywords_plus` | `ID` |

@@ -459,6 +459,12 @@ def int_or_none(value: str | None) -> int | None:
         return None
 
 
+def early_access_year(value: str | None) -> int | None:
+    """从形如 `OCT 2026` 的 EA 字段取年份；WoS 的 PY 检索同时匹配该年份。"""
+    match = re.search(r"\b(\d{4})\b", value or "")
+    return int(match.group(1)) if match else None
+
+
 def normalized_record(row: dict[str, str | None], rank: int) -> dict[str, Any]:
     return {
         "rank": rank,
@@ -468,6 +474,7 @@ def normalized_record(row: dict[str, str | None], rank: int) -> dict[str, Any]:
         "authors": split_semicolon(row.get("AU")),
         "source": (row.get("SO") or "").strip() or None,
         "year": int_or_none(row.get("PY")),
+        "early_access_year": early_access_year(row.get("EA")),
         "doc_type": split_semicolon(row.get("DT")),
         "volume": (row.get("VL") or "").strip() or None,
         "issue": (row.get("IS") or "").strip() or None,
