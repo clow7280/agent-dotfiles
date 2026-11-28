@@ -1,6 +1,6 @@
 # 学术研究技能包
 
-本包将 6 个学术技能集中维护，Codex、pi 与 Claude Code 共用包内的 `skills/` 目录，并分别通过各自配置按项目启用。
+本包将 7 个学术技能集中维护，Codex、pi 与 Claude Code 共用包内的 `skills/` 目录，并分别通过各自配置按项目启用。
 源文件位于 `~/.agents/plugins/academic/`，不再放入全局自动发现的 `~/.agents/skills/`。
 以下依次说明技能范围、启用方式和运行依赖。
 
@@ -9,6 +9,7 @@
 - `wos-paper-search`：检索 WOSCC 论文、元数据、摘要与被引信息
 - `query-journal-ranks`：通过 easyScholar 查询期刊分区、影响因子与等级
 - `zotero-local-api`：读取本地 Zotero 文献库并导出书目
+- `paper-pdf-download`：按 DOI 先经 Unpaywall、再经 CARSI 登录态在 Ego Lite 中下载论文 PDF
 - `mineru-parse-pdf`：通过 MinerU 将 PDF 解析为 Markdown 交付包
 - `gbt-7714-2025-citations`：按 GB/T 7714—2025 审校和转换引用格式
 - `academic-writing`：起草和修改理工科中文学术文本，去除大语言模型常见的写作痕迹
@@ -79,6 +80,7 @@ claude plugin enable academic@skills-dir -s project
 Python 环境与依赖使用 `uv` 管理，默认选择 Python 3.13；执行脚本时根据实际加载的 `SKILL.md` 定位路径。
 WoS 检索需要具备订阅授权的机构网络、校园网或机构 VPN，并由单文件脚本声明 `requests` 依赖。
 Zotero 需要桌面客户端运行并启用 Local API。
+论文下载需要 Ego Lite 与 `ego-browser` CLI，并从 `UNPAYWALL_EMAIL` 读取 Unpaywall 所需邮箱。
 MinerU 需要 poppler 提供 PDF 探查工具，并从 `MINERU_API_KEY` 或 `MINERU_TOKEN` 读取凭据。
 
 easyScholar 脚本从 `EASYSCHOLAR_SECRET_KEY` 或 `--secret-key-file` 指定的密钥文件读取 SecretKey。

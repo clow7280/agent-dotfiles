@@ -1,0 +1,4 @@
+interface:
+  display_name: "论文 PDF 下载"
+  short_description: "先查 Unpaywall 开放获取，再用 CARSI 登录态在 Ego Lite 中下载"
+  default_prompt: "使用 $paper-pdf-download 按 DOI 下载这些论文的 PDF。"
