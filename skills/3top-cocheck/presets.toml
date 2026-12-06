@@ -1,0 +1,66 @@
+# 3top-cocheck 三档模型与思考强度配置
+# 人工调整本文件即可生效，无需修改脚本或 SKILL.md。
+#
+# 查看各工具当前可用模型：
+# - Antigravity: agy models
+# - Claude Code: 查看 ~/.claude/settings.json 或 claude --help
+# - Codex:       查看 ~/.codex/models_cache.json
+#
+# 思考强度说明：
+# - Antigravity: 思考强度直接编码在模型 ID 中（如 gemini-4-carbon-high），
+#                effort 留空即可；仅在改用需单独指定强度的模型时再填写
+# - Claude Code: low / medium / high / xhigh / max
+# - Codex:       low / medium / high / xhigh / max / ultra（以具体模型支持为准）
+
+default_tier = "norm"
+
+[tiers.ext]
+label = "极致"
+aliases = ["极致", "extreme"]
+timeout_seconds = 2400
+
+[tiers.ext.agy]
+model = "gemini-4-carbon-high"
+effort = ""
+
+[tiers.ext.claude]
+model = "claude-fable-5-2"
+effort = "xhigh"
+
+[tiers.ext.codex]
+model = "gpt-6.2-astra"
+effort = "max"
+
+[tiers.pro]
+label = "高级"
+aliases = ["高级", "professional"]
+timeout_seconds = 1500
+
+[tiers.pro.agy]
+model = "gemini-4-carbon-medium"
+effort = ""
+
+[tiers.pro.claude]
+model = "claude-fable-5-2"
+effort = "high"
+
+[tiers.pro.codex]
+model = "gpt-6.2-astra"
+effort = "xhigh"
+
+[tiers.norm]
+label = "普通"
+aliases = ["普通", "normal"]
+timeout_seconds = 900
+
+[tiers.norm.agy]
+model = "gemini-4-neon-xhigh"
+effort = ""
+
+[tiers.norm.claude]
+model = "claude-opus-5-5"
+effort = "xhigh"
+
+[tiers.norm.codex]
+model = "gpt-6.2-astra"
+effort = "high"
