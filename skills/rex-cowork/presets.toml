@@ -1,0 +1,108 @@
+# rex-cowork 预设配置（唯一配置来源）
+# launch.py 与 ~/.config/rex/init.lua 均统一读取本文件；
+# 若修改了 Codex 预设的 model、effort 或 service_tier，请同步更新对应的 ~/.codex/rex-*.config.toml（launch.py 会在启动前校验一致性）。
+
+max_depth = 2  # 0=Main, 1=Subtask, 2=Subsession（最多 3 级堆叠）
+
+[presets.SS]
+description = "Subtask 监督与验收，负责拆解、派发下级与验收，不亲自大面积改业务代码"
+cli = "claude"
+model = "claude-opus-5-5"
+effort = "xhigh"
+permission = "supervise"
+prompt_file = "prompts/ss.md"
+default_layout = "split"
+
+[presets.SR1]
+description = "高阶只读审查者（Gemini 视角），用于审查重要设计、计划与大规模代码"
+cli = "agy"
+model = "gemini-4-carbon-high"
+effort = ""
+permission = "readonly"
+prompt_file = "prompts/reviewer.md"
+default_layout = "tab"
+
+[presets.SR2]
+description = "高阶只读审查者（Claude 视角），用于审查重要设计、计划与大规模代码"
+cli = "claude"
+model = "claude-fable-5-2"
+effort = "xhigh"
+permission = "readonly"
+prompt_file = "prompts/reviewer.md"
+default_layout = "tab"
+
+[presets.SR3]
+description = "高阶只读审查者（Codex 视角），用于审查重要设计、计划与大规模代码"
+cli = "codex"
+model = "gpt-6.2-astra"
+effort = "max"
+service_tier = "priority"
+codex_profile = "rex-sr3"
+permission = "readonly"
+prompt_file = ""
+default_layout = "tab"
+
+[presets.OR1]
+description = "普通只读审查者（Gemini 视角），用于单目标小型任务验收或审查"
+cli = "agy"
+model = "gemini-4-neon-high"
+effort = ""
+permission = "readonly"
+prompt_file = "prompts/reviewer.md"
+default_layout = "split"
+
+[presets.OR2]
+description = "普通只读审查者（Claude 视角），用于单目标小型任务验收或审查"
+cli = "claude"
+model = "claude-fable-5-2"
+effort = "high"
+permission = "readonly"
+prompt_file = "prompts/reviewer.md"
+default_layout = "split"
+
+[presets.GW]
+description = "通用工人，适用于绝大多数目标明确的任务实现，对比 SDE 会考虑更加周全"
+cli = "claude"
+model = "claude-opus-5-5"
+effort = "high"
+permission = "auto"
+prompt_file = ""
+default_layout = "split"
+
+[presets.SDE]
+description = "特殊开发工程师，代码实现速度快，需要调用者明确设计与边界并避免防御式编程"
+cli = "codex"
+model = "gpt-6.2-sol"
+effort = "xhigh"
+service_tier = "ultrafast"
+codex_profile = "rex-sde"
+permission = "auto"
+prompt_file = ""
+default_layout = "split"
+
+[presets.FD]
+description = "前端设计师，从使用场景及用户出发执行 UI/UX 设计与前端实现"
+cli = "agy"
+model = "gemini-4-neon-xhigh"
+effort = ""
+permission = "accept-edits"
+prompt_file = "prompts/fd.md"
+default_layout = "split"
+
+[presets.EW]
+description = "文字写作及编辑，基于已有信息整理为易读文本及简易格式调整"
+cli = "agy"
+model = "gemini-4-hydrogen-medium"
+effort = ""
+permission = "accept-edits"
+prompt_file = ""
+default_layout = "split"
+
+[presets.SW]
+description = "高级作家，适合学术或公文写作等写作水平及逻辑要求较高的场景"
+cli = "agy"
+model = "gemini-4-carbon-high"
+effort = ""
+permission = "accept-edits"
+prompt_file = ""
+default_layout = "tab"
