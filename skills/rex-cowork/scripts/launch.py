@@ -11,12 +11,14 @@ import argparse
 import json
 import os
 import re
+import selectors
 import shlex
 import shutil
 import signal
 import stat
 import subprocess
 import sys
+import time
 import tomllib
 import uuid
 from datetime import datetime
@@ -621,7 +623,7 @@ def parse_rex_wait_exit(stdout_text: str, stderr_text: str, wait_rc: int) -> tup
 def close_rex_block_safe(rex_bin: str, block_id: str, session_id: str | None) -> None:
     if not block_id:
         return
-    cmd = [rex_bin, "block", "close"]
+    cmd = [rex_bin, "--autostart=false", "block", "close"]
     if session_id:
         cmd.extend(["-s", session_id])
     cmd.append(block_id)
@@ -629,6 +631,541 @@ def close_rex_block_safe(rex_bin: str, block_id: str, session_id: str | None) ->
         subprocess.run(cmd, capture_output=True, timeout=5)
     except Exception:
         pass
+
+
+def parse_duration_seconds(raw: str) -> float:
+    text = raw.strip().lower()
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m|h)?", text)
+    if not m:
+        raise CoworkError(f"无法解析时长 '{raw}'，示例：30s、15m、1h。")
+    value = float(m.group(1))
+    unit = m.group(2) or "s"
+    factor = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}[unit]
+    secs = value * factor
+    if secs <= 0:
+        raise CoworkError(f"时长必须大于 0：{raw}")
+    return secs
+
+
+def resolve_session_id(rex_bin: str, explicit_session: str | None) -> str:
+    if explicit_session and explicit_session.strip():
+        return explicit_session.strip()
+    env_block = os.environ.get("REX_BLOCK", "").strip()
+    if env_block:
+        return env_block
+    proc = subprocess.run(
+        [rex_bin, "--autostart=false", "whoami", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if proc.returncode != 0:
+        raise CoworkError(
+            f"无法确定 Rex session（请传 -s）：{proc.stderr.strip() or proc.stdout.strip()}"
+        )
+    try:
+        data = json.loads(proc.stdout.strip())
+    except json.JSONDecodeError as exc:
+        raise CoworkError(f"无法解析 rex whoami 输出：{proc.stdout.strip()}") from exc
+    sid = str(data.get("session_id") or "").strip()
+    if not sid:
+        raise CoworkError("rex whoami 未返回 session_id，请显式传入 -s。")
+    return sid
+
+
+def capture_block_tail(
+    rex_bin: str, session_id: str, block_id: str, max_lines: int = 30
+) -> str:
+    try:
+        proc = subprocess.run(
+            [rex_bin, "--autostart=false", "capture", "-s", session_id, "-b", block_id, "--trim"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode != 0:
+            return ""
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        return "\n".join(lines[-max_lines:])
+    except Exception:
+        return ""
+
+
+def query_block_program_status(
+    rex_bin: str, session_id: str, block_id: str
+) -> list[dict[str, Any]]:
+    try:
+        proc = subprocess.run(
+            [
+                rex_bin,
+                "--autostart=false",
+                "block",
+                "call",
+                "-s",
+                session_id,
+                "-b",
+                block_id,
+                "program_status",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode != 0:
+            return []
+        data = json.loads(proc.stdout.strip())
+        recs = data.get("records")
+        return recs if isinstance(recs, list) else []
+    except Exception:
+        return []
+
+
+def query_block_process(rex_bin: str, session_id: str, block_id: str) -> dict[str, Any]:
+    try:
+        proc = subprocess.run(
+            [
+                rex_bin,
+                "--autostart=false",
+                "block",
+                "call",
+                "-s",
+                session_id,
+                "-b",
+                block_id,
+                "process",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode != 0:
+            return {}
+        data = json.loads(proc.stdout.strip())
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def looks_settled_idle(screen_tail: str) -> bool:
+    if not screen_tail:
+        return False
+    lower = screen_tail.lower()
+    active_markers = ("working (", "esc to interrupt", "thinking...", "running ")
+    if any(m in lower for m in active_markers):
+        return False
+    idle_markers = ("ask codex", "? for shortcuts", "enter to send", "❯")
+    return any(m in lower for m in idle_markers)
+
+
+def terminate_proc_group_safe(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        pgid = os.getpgid(proc.pid)
+        os.killpg(pgid, signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+def emit_watch_result(payload: dict[str, Any], as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        ev = payload.get("event", "")
+        bid = payload.get("block_id", "")
+        kind = payload.get("kind", "")
+        msg = payload.get("msg", "")
+        head = f"[rex-cowork watch] event={ev} block={bid}"
+        if kind:
+            head += f" kind={kind}"
+        if msg:
+            head += f" msg={msg}"
+        print(head)
+        if payload.get("screen_tail"):
+            print("--- screen tail ---")
+            print(payload["screen_tail"])
+    ev = payload.get("event")
+    if ev == "timeout":
+        return 124
+    if ev == "error":
+        return 1
+    if ev == "exited" and payload.get("exit_code") not in (None, 0):
+        return int(payload["exit_code"])
+    return 0
+
+
+def run_watch_loop(
+    rex_bin: str,
+    session_id: str,
+    targets: list[str],
+    timeout_str: str,
+    settle_seconds: float,
+    capture_lines: int,
+    since_map: dict[str, str] | None,
+    as_json: bool,
+) -> int:
+    timeout_secs = parse_duration_seconds(timeout_str)
+    settle_secs = max(0.0, float(settle_seconds))
+    target_set = set(targets)
+    since_ts = since_map or {}
+
+    ev_proc = subprocess.Popen(
+        [rex_bin, "--autostart=false", "events", "-s", session_id, "--json"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    assert ev_proc.stdout is not None
+
+    seen_working: dict[str, bool] = {b: False for b in targets}
+    last_activity: dict[str, float] = {b: time.monotonic() for b in targets}
+    last_app: dict[str, str] = {b: "" for b in targets}
+    prev_tail: dict[str, str] = {b: "" for b in targets}
+    last_settle_probe: dict[str, float] = {b: 0.0 for b in targets}
+
+    def is_stale(bid: str, updated_at: str) -> bool:
+        cutoff = since_ts.get(bid) or since_ts.get("*") or ""
+        return bool(cutoff and updated_at and updated_at <= cutoff)
+
+    try:
+        # 1. 启动事件流后立即拍一次初始快照，结合 since 时间戳既避免竞态又不误吞旧状态
+        for bid in targets:
+            recs = query_block_program_status(rex_bin, session_id, bid)
+            for rec in recs:
+                st = str(rec.get("state") or "")
+                app = str(rec.get("app") or rec.get("effective_app") or "")
+                upd = str(rec.get("updated_at") or "")
+                if app:
+                    last_app[bid] = app
+                if st == "working":
+                    seen_working[bid] = True
+                elif st == "blocked" and not is_stale(bid, upd):
+                    return emit_watch_result(
+                        {
+                            "event": "blocked",
+                            "block_id": bid,
+                            "app": app,
+                            "record_id": str(rec.get("id") or ""),
+                            "kind": str(rec.get("kind") or ""),
+                            "msg": str(rec.get("msg") or ""),
+                            "updated_at": upd,
+                            "screen_tail": capture_block_tail(rex_bin, session_id, bid, capture_lines),
+                        },
+                        as_json,
+                    )
+                elif st in ("done", "error") and not is_stale(bid, upd):
+                    return emit_watch_result(
+                        {
+                            "event": st,
+                            "block_id": bid,
+                            "app": app,
+                            "record_id": str(rec.get("id") or ""),
+                            "msg": str(rec.get("msg") or ""),
+                            "updated_at": upd,
+                            "screen_tail": capture_block_tail(rex_bin, session_id, bid, capture_lines),
+                        },
+                        as_json,
+                    )
+            pinfo = query_block_process(rex_bin, session_id, bid)
+            if pinfo and pinfo.get("running") is False:
+                return emit_watch_result(
+                    {
+                        "event": "exited",
+                        "block_id": bid,
+                        "exit_code": pinfo.get("last_exit"),
+                        "screen_tail": capture_block_tail(rex_bin, session_id, bid, capture_lines),
+                    },
+                    as_json,
+                )
+
+        # 2. 事件驱动循环（selectors 非阻塞读取）
+        fd = ev_proc.stdout.fileno()
+        os.set_blocking(fd, False)
+        sel = selectors.DefaultSelector()
+        sel.register(fd, selectors.EVENT_READ)
+        buf = b""
+        deadline = time.monotonic() + timeout_secs
+
+        while True:
+            now = time.monotonic()
+            remaining = deadline - now
+            if remaining <= 0:
+                return emit_watch_result(
+                    {
+                        "event": "timeout",
+                        "blocks": targets,
+                        "timeout": timeout_str,
+                    },
+                    as_json,
+                )
+
+            ready = sel.select(timeout=min(1.0, remaining))
+            if ready:
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    chunk = b""
+                if not chunk:
+                    if ev_proc.poll() is not None:
+                        err_msg = ""
+                        if ev_proc.stderr is not None:
+                            err_msg = ev_proc.stderr.read().decode("utf-8", errors="replace").strip()
+                        raise CoworkError(f"rex events 连接中断：{err_msg or 'EOF'}")
+                else:
+                    buf += chunk
+                    while b"\n" in buf:
+                        raw_line, buf = buf.split(b"\n", 1)
+                        line = raw_line.decode("utf-8", errors="replace").strip()
+                        if not line:
+                            continue
+                        try:
+                            ev = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if ev.get("type") != "session_event":
+                            continue
+                        inner = (ev.get("payload") or {}).get("event") or {}
+                        itype = inner.get("type")
+                        ip = inner.get("payload") or {}
+
+                        if itype == "block_closed":
+                            bid = str(ip.get("block_id") or "")
+                            if bid in target_set:
+                                return emit_watch_result(
+                                    {"event": "closed", "block_id": bid}, as_json
+                                )
+                            continue
+
+                        if itype != "block_event":
+                            continue
+                        bid = str(ip.get("block_id") or "")
+                        if bid not in target_set:
+                            continue
+                        last_activity[bid] = time.monotonic()
+                        prev_tail[bid] = ""
+                        ename = str(ip.get("name") or "")
+                        ep = ip.get("payload") or {}
+
+                        if ename == "child_exited":
+                            return emit_watch_result(
+                                {
+                                    "event": "exited",
+                                    "block_id": bid,
+                                    "app": last_app.get(bid, ""),
+                                    "exit_code": ep.get("exit_code"),
+                                    "screen_tail": capture_block_tail(
+                                        rex_bin, session_id, bid, capture_lines
+                                    ),
+                                },
+                                as_json,
+                            )
+
+                        if ename == "program_status_changed":
+                            rec = ep.get("record") or {}
+                            st = str(rec.get("state") or "")
+                            app = str(rec.get("app") or rec.get("effective_app") or last_app.get(bid, ""))
+                            upd = str(rec.get("updated_at") or "")
+                            if app:
+                                last_app[bid] = app
+                            rid = str(ep.get("id") or rec.get("id") or "")
+                            if st == "working":
+                                seen_working[bid] = True
+                            elif st == "blocked" and not is_stale(bid, upd):
+                                return emit_watch_result(
+                                    {
+                                        "event": "blocked",
+                                        "block_id": bid,
+                                        "app": app,
+                                        "record_id": rid,
+                                        "kind": str(rec.get("kind") or ""),
+                                        "msg": str(rec.get("msg") or ""),
+                                        "updated_at": upd,
+                                        "screen_tail": capture_block_tail(
+                                            rex_bin, session_id, bid, capture_lines
+                                        ),
+                                    },
+                                    as_json,
+                                )
+                            elif st in ("done", "error") and not is_stale(bid, upd):
+                                return emit_watch_result(
+                                    {
+                                        "event": st,
+                                        "block_id": bid,
+                                        "app": app,
+                                        "record_id": rid,
+                                        "msg": str(rec.get("msg") or ""),
+                                        "updated_at": upd,
+                                        "screen_tail": capture_block_tail(
+                                            rex_bin, session_id, bid, capture_lines
+                                        ),
+                                    },
+                                    as_json,
+                                )
+                            elif st == "idle" and seen_working.get(bid):
+                                return emit_watch_result(
+                                    {
+                                        "event": "done",
+                                        "block_id": bid,
+                                        "app": app,
+                                        "record_id": rid,
+                                        "msg": "returned to idle",
+                                        "updated_at": upd,
+                                        "screen_tail": capture_block_tail(
+                                            rex_bin, session_id, bid, capture_lines
+                                        ),
+                                    },
+                                    as_json,
+                                )
+
+            # 3. 兜底检测（主要针对 codex 回到空闲提示符但未切 done 的场景）
+            if settle_secs > 0:
+                now2 = time.monotonic()
+                for bid in targets:
+                    if not seen_working.get(bid):
+                        continue
+                    if now2 - last_activity[bid] < settle_secs:
+                        continue
+                    if now2 - last_settle_probe[bid] < 5.0:
+                        continue
+                    last_settle_probe[bid] = now2
+                    tail = capture_block_tail(rex_bin, session_id, bid, capture_lines)
+                    if tail and tail == prev_tail[bid] and looks_settled_idle(tail):
+                        return emit_watch_result(
+                            {
+                                "event": "settled_idle",
+                                "block_id": bid,
+                                "app": last_app.get(bid, ""),
+                                "msg": "screen settled at idle prompt",
+                                "screen_tail": tail,
+                            },
+                            as_json,
+                        )
+                    prev_tail[bid] = tail
+    except KeyboardInterrupt:
+        return emit_watch_result({"event": "cancelled", "blocks": targets}, as_json)
+    finally:
+        terminate_proc_group_safe(ev_proc)
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    rex_bin = resolve_rex_binary()
+    session_id = resolve_session_id(rex_bin, args.session)
+    targets = list(dict.fromkeys(b.strip() for b in args.blocks if b.strip()))
+    if not targets:
+        raise CoworkError("至少需要指定一个 block_id。")
+    since_map = {"*": args.since.strip()} if args.since else {}
+    return run_watch_loop(
+        rex_bin=rex_bin,
+        session_id=session_id,
+        targets=targets,
+        timeout_str=args.timeout,
+        settle_seconds=args.settle_seconds,
+        capture_lines=args.capture_lines,
+        since_map=since_map,
+        as_json=args.json,
+    )
+
+
+def latest_updated_at(recs: list[dict[str, Any]]) -> str:
+    stamps = [str(r.get("updated_at") or "") for r in recs if r.get("updated_at")]
+    return max(stamps) if stamps else ""
+
+
+def cmd_reply(args: argparse.Namespace) -> int:
+    text = ""
+    if args.text_file:
+        if args.text_file == "-":
+            text = sys.stdin.read()
+        else:
+            p = Path(args.text_file)
+            if not p.is_file():
+                raise CoworkError(f"回复文本文件不存在：{p}")
+            text = p.read_text(encoding="utf-8")
+    elif args.text is not None:
+        text = args.text
+
+    keys = list(args.key or [])
+    if not text and not keys:
+        raise CoworkError("至少需要提供 --text、--text-file 或 --key 之一。")
+
+    rex_bin = resolve_rex_binary()
+    session_id = resolve_session_id(rex_bin, args.session)
+    prev_ts = latest_updated_at(query_block_program_status(rex_bin, session_id, args.block))
+    delay_s = max(0.0, args.delay_ms / 1000.0)
+    sent_actions: list[str] = []
+
+    if text:
+        p = subprocess.run(
+            [rex_bin, "--autostart=false", "send", "-s", session_id, "-b", args.block, "--", text],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if p.returncode != 0:
+            raise CoworkError(f"rex send 失败：{p.stderr.strip() or p.stdout.strip()}")
+        sent_actions.append(f"text({len(text)} chars)")
+        if not args.no_enter:
+            if delay_s > 0:
+                time.sleep(delay_s)
+            pk = subprocess.run(
+                [rex_bin, "--autostart=false", "send-key", "-s", session_id, "-b", args.block, "enter"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if pk.returncode != 0:
+                raise CoworkError(f"rex send-key enter 失败：{pk.stderr.strip() or pk.stdout.strip()}")
+            sent_actions.append("key(enter)")
+
+    for idx, k in enumerate(keys):
+        if (text or idx > 0) and delay_s > 0:
+            time.sleep(delay_s)
+        pk = subprocess.run(
+            [rex_bin, "--autostart=false", "send-key", "-s", session_id, "-b", args.block, k],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if pk.returncode != 0:
+            raise CoworkError(f"rex send-key {k} 失败：{pk.stderr.strip() or pk.stdout.strip()}")
+        sent_actions.append(f"key({k})")
+
+    if args.watch:
+        return run_watch_loop(
+            rex_bin=rex_bin,
+            session_id=session_id,
+            targets=[args.block],
+            timeout_str=args.timeout,
+            settle_seconds=args.settle_seconds,
+            capture_lines=args.capture_lines,
+            since_map={args.block: prev_ts} if prev_ts else {},
+            as_json=args.json,
+        )
+
+    result = {
+        "block_id": args.block,
+        "session_id": session_id,
+        "previous_updated_at": prev_ts,
+        "actions": sent_actions,
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"已发送到 {args.block}：{', '.join(sent_actions)}")
+    return 0
 
 
 def cmd_list(cfg: dict[str, Any], as_json: bool) -> int:
@@ -966,6 +1503,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_spawn.add_argument("--force-depth", action="store_true", help=argparse.SUPPRESS)
     p_spawn.add_argument("--dry-run", action="store_true", help="仅打印解析结果，不落盘、不启动")
     p_spawn.add_argument("--json", action="store_true", help="输出 JSON")
+
+    p_watch = sub.add_parser("watch", help="基于 rex events 监听一个或多个交互式窗格，在 blocked/done/error/exited 时立即唤醒")
+    p_watch.add_argument("blocks", nargs="+", help="要监听的一个或多个 block_id")
+    p_watch.add_argument("-s", "--session", default=None, help="目标 Rex session（默认自动检测）")
+    p_watch.add_argument("--timeout", default="15m", help="最长等待时间，如 90s、15m")
+    p_watch.add_argument(
+        "--settle-seconds",
+        type=float,
+        default=25.0,
+        help="针对未发 done 的终端（如 Codex）静默兜底秒数，设为 0 关闭（默认 25）",
+    )
+    p_watch.add_argument("--capture-lines", type=int, default=30, help="唤醒时附带的末屏非空行数（默认 30）")
+    p_watch.add_argument(
+        "--since",
+        default=None,
+        help="忽略 updated_at 不晚于该 RFC3339 时间戳的旧终态或旧阻塞状态",
+    )
+    p_watch.add_argument("--json", action="store_true", help="输出 JSON")
+
+    p_reply = sub.add_parser("reply", help="安全向交互式窗格发送回复文本或按键序列")
+    p_reply.add_argument("block", help="目标 block_id")
+    p_reply.add_argument("-s", "--session", default=None, help="目标 Rex session（默认自动检测）")
+    reply_text = p_reply.add_mutually_exclusive_group()
+    reply_text.add_argument("-t", "--text", default=None, help="发送的文本内容")
+    reply_text.add_argument("-f", "--text-file", default=None, help="从文件读取文本（- 表示 stdin）")
+    p_reply.add_argument("-k", "--key", action="append", default=[], help="发送按键名，可重复，如 -k down -k enter")
+    p_reply.add_argument("--no-enter", action="store_true", help="发送 --text 后不自动补发 enter")
+    p_reply.add_argument("--delay-ms", type=int, default=150, help="文本与回车或连续按键间隔毫秒数（默认 150）")
+    p_reply.add_argument("--watch", action="store_true", help="发送后自动基于发前时间戳无缝继续 watch 下一轮结果")
+    p_reply.add_argument("--timeout", default="15m", help="配合 --watch 使用的最长等待时间（默认 15m）")
+    p_reply.add_argument("--settle-seconds", type=float, default=25.0, help="配合 --watch 使用的静默兜底秒数（默认 25）")
+    p_reply.add_argument("--capture-lines", type=int, default=30, help="配合 --watch 使用的末屏行数（默认 30）")
+    p_reply.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
 
@@ -975,6 +1545,10 @@ def main() -> int:
     try:
         if args.subcommand == "render-agy":
             return cmd_render_agy(args.result_file)
+        if args.subcommand == "watch":
+            return cmd_watch(args)
+        if args.subcommand == "reply":
+            return cmd_reply(args)
         cfg = load_config()
         if args.subcommand == "list":
             return cmd_list(cfg, args.json)

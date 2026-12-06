@@ -98,6 +98,31 @@ uv run --script --python 3.13 ~/.agents/skills/rex-cowork/scripts/launch.py spaw
 EOF
 ```
 
+拉起交互式窗格后，用 `watch` 基于 `rex events` 事件驱动等待其完工或阻塞（可同时传入多个 `block_id`，零空转轮询）。
+
+```bash
+uv run --script --python 3.13 ~/.agents/skills/rex-cowork/scripts/launch.py watch <block_id> \
+  --timeout 15m --json
+```
+
+收到 `watch` 唤醒后按事件类型分流处理。
+
+- `event` 为 `done`、`settled_idle` 或 `exited`：读取结果文件或返回的末屏摘要进行验收，结束协作后关闭窗格
+- `event` 为 `blocked` 且 `kind` 为 `question`：主 Agent 依据当前上下文能明确答复的，直接通过 `reply --watch` 回复并无缝衔接等待下一轮结果；涉及用户业务偏好的立即转问用户
+- `event` 为 `blocked` 且 `kind` 为 `permission` 或 `auth`：仅对本次派发新建 `git worktree` 的首次目录信任弹窗或用户已明确授权的低风险操作可由主 Agent 处理；其余越权命令审批与登录认证必须第一时间将完整待批内容与窗格位置转报用户本人确认，禁止擅自放行
+
+通过 `reply` 向交互窗格发送回复或按键序列（文本与回车之间自动留间隔防丢键，附带 `--watch` 可自动按发前时间戳去重并继续等待）。
+
+```bash
+# 发送文本并无缝继续等待下一轮结果
+uv run --script --python 3.13 ~/.agents/skills/rex-cowork/scripts/launch.py reply <block_id> \
+  --text "接口字段统一使用 snake_case，继续实现。" --watch --timeout 15m --json
+
+# 发送菜单按键选择并继续等待（例如向下选第 2 项并确认，或按 escape 拒绝）
+uv run --script --python 3.13 ~/.agents/skills/rex-cowork/scripts/launch.py reply <block_id> \
+  --key down --key enter --watch --timeout 15m --json
+```
+
 执行与排障注意事项如下。
 
 - 主 Agent 若运行在受限终端沙盒内，调用 `launch.py` 访问 Rex 服务需要放行外部执行权限
